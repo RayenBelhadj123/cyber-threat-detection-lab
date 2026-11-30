@@ -72,6 +72,7 @@ export function FlowInvestigation({refresh,featureWindows}:{refresh:number;featu
   const [sort,setSort]=useState('timestamp');
   const [order,setOrder]=useState<'asc'|'desc'>('desc');
   const [selected,setSelected]=useState<Flow|null>(null);
+  const reset=()=>{setDraft({q:'',source_ip:'',destination_ip:'',source_port:'',destination_port:'',protocol:'',label:'',start:'',end:''});setFilters({});setDataset('expanded');setSort('timestamp');setOrder('desc');setPage(1);setSelected(null);};
   const params=useMemo(()=>{const query=new URLSearchParams({dataset,page:String(page),page_size:'50',sort,order});Object.entries(filters).forEach(([key,value])=>{if(value)query.set(key,value);});return `/flows?${query.toString()}`;},[dataset,page,sort,order,filters]);
   const rows=useJson<FlowPage>(params,refresh);
   const stats=useJson<FlowStats>(`/flows/stats?dataset=${dataset}`,refresh);
@@ -92,8 +93,8 @@ export function FlowInvestigation({refresh,featureWindows}:{refresh:number;featu
       </div>
       <form className="flow-filters" onSubmit={apply}>
         <label>Dataset scope<select aria-label="Dataset scope" value={dataset} onChange={event=>{setDataset(event.target.value as Dataset);setPage(1);setSelected(null);}}><option value="expanded">Expanded benchmark (both datasets)</option><option value="CICIDS2017">CICIDS2017 · full week</option><option value="CICDDoS2019">CIC-DDoS2019 · extension</option></select></label>
-        <label>Sort results<select aria-label="Sort results" value={sort} onChange={event=>setSort(event.target.value)}><option value="timestamp">Observed time</option><option value="source_ip">Source IP</option><option value="destination_ip">Destination IP</option><option value="source_port">Source port</option><option value="destination_port">Destination port</option><option value="protocol">Protocol</option><option value="label">Attack label</option><option value="bytes">Bytes</option><option value="packets">Packets</option><option value="dataset">Dataset</option></select></label>
-        <label>Sort order<select aria-label="Sort order" value={order} onChange={event=>setOrder(event.target.value as 'asc'|'desc')}><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
+        <label>Sort results<select aria-label="Sort results" value={sort} onChange={event=>{setSort(event.target.value);setPage(1);setSelected(null);}}><option value="timestamp">Observed time</option><option value="source_ip">Source IP</option><option value="destination_ip">Destination IP</option><option value="source_port">Source port</option><option value="destination_port">Destination port</option><option value="protocol">Protocol</option><option value="label">Attack label</option><option value="bytes">Bytes</option><option value="packets">Packets</option><option value="dataset">Dataset</option></select></label>
+        <label>Sort order<select aria-label="Sort order" value={order} onChange={event=>{setOrder(event.target.value as 'asc'|'desc');setPage(1);setSelected(null);}}><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
         <label>Search IP / label<input aria-label="Search full benchmark flows" value={draft.q} onChange={event=>set('q',event.target.value)} placeholder="Search an IP or label"/></label>
         <label>Source IP<input aria-label="Source IP" value={draft.source_ip} onChange={event=>set('source_ip',event.target.value)} placeholder="Exact IPv4 / IPv6"/></label>
         <label>Destination IP<input aria-label="Destination IP" value={draft.destination_ip} onChange={event=>set('destination_ip',event.target.value)} placeholder="Exact IPv4 / IPv6"/></label>
@@ -103,8 +104,7 @@ export function FlowInvestigation({refresh,featureWindows}:{refresh:number;featu
         <label>Attack label<input aria-label="Attack label" value={draft.label} onChange={event=>set('label',event.target.value)} placeholder="Recorded source label"/></label>
         <label>From (local time)<input aria-label="Start timestamp" type="datetime-local" value={draft.start} onChange={event=>set('start',event.target.value)}/></label>
         <label>To (local time)<input aria-label="End timestamp" type="datetime-local" value={draft.end} onChange={event=>set('end',event.target.value)}/></label>
-        <button className="button-primary" type="submit"><Search size={14}/> Apply filters</button>
-        <span className="risk-unavailable">Per-flow risk-score filter unavailable: this benchmark contains no joined per-flow prediction scores.</span>
+        <div className="filter-actions"><button className="button-primary" type="submit"><Search size={14}/> Apply filters</button><button className="filter-reset" type="button" onClick={reset}>Reset filters</button><span className="risk-unavailable">Per-flow prediction scores are not available for this benchmark.</span></div>
       </form>
       {rows.error?<div className="flow-error"><strong>Full flow store unavailable or inconsistent</strong><span>{rows.error}. No smaller flow artifact is substituted.</span></div>:rows.loading?<div className="flow-empty">Loading verified full-benchmark records…</div>:<>
         <div className="flow-result-head"><b>{formatNumber(rows.data?.total)} matching flows</b><span>{rows.data?.source} · {formatNumber(rows.data?.indexed_record_count)} indexed rows in scope</span></div>
@@ -118,9 +118,9 @@ export function FlowInvestigation({refresh,featureWindows}:{refresh:number;featu
 
 export function NetworkTopology({refresh}:{refresh:number}){
   const [dataset,setDataset]=useState<Dataset>('expanded');
-  const [selected,setSelected]=useState<{label:string;filters:InvestigationFilter}|null>(null);
+  const [selected,setSelected]=useState<Node<NodeData>|null>(null);
   const graph=useJson<{edges:GraphEdge[];scope_note:string}>(`/flows/topology?dataset=${dataset}&limit=100`,refresh);
-  const selection=selected?.filters||{};
+  const selection=selected?.data.filters||{};
   const evidence=useJson<FlowPage>(queryString(dataset,selection),refresh,Boolean(selected));
   const built=useMemo(()=>{
     const edges=graph.data?.edges||[];
@@ -149,13 +149,14 @@ export function NetworkTopology({refresh}:{refresh:number}){
       <p className="flow-intro">Nodes and edges are built only from observed raw-flow records. Click a source, destination, or service node to retrieve its matching flow evidence below. This is historical benchmark traffic, not a live network map.</p>
       {graph.error?<div className="flow-error"><strong>Full-benchmark topology unavailable</strong><span>{graph.error}. No smaller artifact is used as a substitute.</span></div>:graph.loading?<div className="flow-empty">Aggregating verified flow topology…</div>:<>
         <div className="topology-legend"><span><i className="topology-source"/>Source IP</span><span><i className="topology-destination"/>Destination IP</span><span><i className="topology-service"/>Destination service</span><span>{graph.data?.edges.length||0} observed edge groups</span></div>
-        <div className="topology-canvas" aria-label="Observed flow topology graph"><ReactFlow nodes={built.nodes} edges={built.edges} fitView fitViewOptions={{padding:.16}} nodesDraggable={false} nodesConnectable={false} onNodeClick={(_,node)=>setSelected({label:node.data.label,filters:node.data.filters})} proOptions={{hideAttribution:true}}>
+        <label className="node-picker">Inspect observed node <select value={selected?.id||''} onChange={e=>setSelected(built.nodes.find(node=>node.id===e.target.value)||null)}><option value="">Choose an IP or service</option>{built.nodes.map(node=><option value={node.id} key={node.id}>{node.data.label.replace('\n',' · ')}</option>)}</select></label>
+        <div className="topology-canvas" aria-label="Observed flow topology graph"><ReactFlow nodes={built.nodes} edges={built.edges} fitView minZoom={0.08} fitViewOptions={{padding:.16}} nodesDraggable={false} nodesConnectable={false} onNodeClick={(_,node)=>setSelected(node)} proOptions={{hideAttribution:true}}>
           <Background color="#243348" gap={24}/><Controls/><MiniMap pannable zoomable nodeColor={node=>node.id.startsWith('source:')?'#3284a0':node.id.startsWith('destination:')?'#7776c4':'#ad8749'} />
         </ReactFlow></div>
         <p className="chart-foot">{graph.data?.scope_note} The displayed graph is an aggregated top-100 view; query the flow explorer for unbounded server-side filtering and pagination.</p>
       </>}
     </section>
-    {selected&&<section className="panel flow-evidence-panel"><div className="panel-head"><div><h2>Flow evidence</h2><span className="tiny-label">SELECTED OBSERVED NODE · {selected.label}</span></div><button className="text-button" onClick={()=>setSelected(null)}>Clear selection</button></div>
+    {selected&&<section className="panel flow-evidence-panel"><div className="panel-head"><div><h2>Flow evidence</h2><span className="tiny-label">SELECTED OBSERVED NODE · {selected.data.label}</span></div><button className="text-button" onClick={()=>setSelected(null)}>Clear selection</button></div>
       {evidence.error?<div className="flow-error">{evidence.error}</div>:evidence.loading?<div className="flow-empty">Retrieving matching records…</div>:<><div className="flow-result-head"><b>{formatNumber(evidence.data?.total)} matching flow records</b><span>Maximum 10 rows returned</span></div><FlowRows items={selectedRows} compact/></>}
       <div className="callout"><AlertTriangle size={15}/><span>Full-benchmark per-flow predictions and findings are not present in the saved artifacts. The saved ML run reports aggregated host/minute windows; no per-flow score is inferred or fabricated.</span></div>
     </section>}
